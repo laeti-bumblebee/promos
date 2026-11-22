@@ -1,9 +1,6 @@
-name: Test, build and propose deployment
+name: Test and build
 
-# To set on the app repo:
-# - variable INSTANCE_REPO: the instance repo, as owner/name;
-# - secret BIVOUAC_DEPLOY: the token allowed to open PRs on it.
-# The manifest is apps/<name of this repo>.yml in the instance repo.
+# Once it succeeds on main, propose.yml opens the deployment PR.
 
 on:
   pull_request:
@@ -17,20 +14,26 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Playwright's own image: Chromium and the libraries it needs are already
+    # there, so the tests never depend on Ubuntu's package mirrors being
+    # reachable. Its version must be the one in package.json.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.0-noble
+      options: --user 1001
     services:
       postgres:
         image: postgis/postgis:18-3.7
         env:
           POSTGRES_PASSWORD: test
-        ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-retries 20
     env:
-      DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+      # From a job container, a service is reached by its name.
+      DATABASE_URL: postgres://postgres:test@postgres:5432/postgres
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -38,10 +41,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
 
-  deploy:
+  # Builds and publishes the image. The Dockerfile installs the app's
+  # dependencies, so code from npm runs here. This workflow never names the
+  # deployment token: propose.yml opens the deployment PR (D64).
+  image:
     if: github.event_name == 'push'
     needs: test
     runs-on: ubuntu-latest
@@ -50,9 +55,11 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history, to compare the shared layers with the deployed version.
+          fetch-depth: 0
       - name: Name the image
         id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
@@ -66,26 +73,4 @@ jobs:
           context: .
           push: true
           tags: ${{ steps.image.outputs.name }}
-      - name: Open the deployment PR on the instance repo
-        env:
-          GH_TOKEN: ${{ secrets.BIVOUAC_DEPLOY }}
-          INSTANCE_REPO: ${{ vars.INSTANCE_REPO }}
-          IMAGE: ${{ steps.image.outputs.name }}
-        run: |
-          set -euo pipefail
-          app="${GITHUB_REPOSITORY##*/}"
-          branch="deploy/$app-${GITHUB_SHA::7}"
-          gh auth setup-git
-          gh repo clone "$INSTANCE_REPO" instance -- --depth 1
-          cd instance
-          # Only the image line changes; a missing manifest stops here.
-          grep -q '^image:' "apps/$app.yml"
-          sed -i "s|^image:.*|image: $IMAGE|" "apps/$app.yml"
-          git config user.name "bivouac-deploy"
-          git config user.email "bivouac-deploy@users.noreply.github.com"
-          git switch -c "$branch"
-          git commit -am "Deploy $app: $IMAGE"
-          git push origin "$branch"
-          gh pr create --repo "$INSTANCE_REPO" --head "$branch" \
-            --title "Deploy $app (${GITHUB_SHA::7})" \
-            --body "New version of $app, built from ${GITHUB_REPOSITORY}@${GITHUB_SHA}. Risk: low. To roll back: put the previous image tag back in apps/$app.yml."
+

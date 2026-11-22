@@ -39,6 +39,11 @@ test("a path with dot segments is refused, even when it ends on a public one", a
   expect(await status("/secret/%2E%2E/auth/login")).toBe(400);
   expect(await status("/secret/../auth/login")).toBe(400);
   expect(await status("/secret/..%2fauth/login")).toBe(400);
+  // Paths the router reads differently from URL parsing: a backslash, an empty segment.
+  expect(await status("//_nuxt/secret")).toBe(400);
+  expect(await status("/_nuxt\\secret")).toBe(400);
+  expect(await status("/_nuxt%5Csecret")).toBe(400);
+  expect(await status("/some//page")).toBe(400);
   // Dots elsewhere are fine: still the usual answer for a signed-out visitor.
   expect(await status("/a..b/page?next=/../x")).toBe(302);
 });
@@ -53,6 +58,27 @@ test("the session cannot be passed in a header, and pages cannot be framed", asy
   const reply = await request.get("/api/health");
   expect(reply.headers()["content-security-policy"]).toBe("frame-ancestors 'self'");
   expect((await request.get("/api/me", { headers: { "x-__host-bivouac-session-session": "x" } })).status()).toBe(401);
+});
+
+test("a phone can install the app without a session: manifest and icons are public", async ({ request }) => {
+  const manifest = await request.get("/manifest.webmanifest");
+  expect(manifest.status()).toBe(200);
+  const { display, icons } = await manifest.json();
+  expect(display).toBe("standalone");
+  for (const path of ["/favicon.png", "/icon-180.png", ...icons.map((icon: { src: string }) => icon.src)]) {
+    const icon = await request.get(path);
+    expect(icon.status(), path).toBe(200);
+    expect(icon.headers()["content-type"], path).toBe("image/png");
+  }
+});
+
+test("the settings offer the theme choice and every page links the icons", async ({ page }) => {
+  await page.goto("/reglages");
+  await expect(page.getByRole("button", { name: "Thème" })).toBeVisible();
+  await page.goto("/");
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/manifest.webmanifest");
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute("href", "/icon-180.png");
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", /^#[0-9a-f]{6}$/);
 });
 
 test("a callback without a sign-in in progress is refused", async ({ request }) => {
@@ -74,9 +100,34 @@ test("signing out removes the session and ends the one at the identity provider"
   await expect(page.getByRole("heading", { name: "Promos à venir" })).toBeVisible();
   const reply = await page.request.post("/auth/logout", { maxRedirects: 0, headers: { origin: "http://localhost:3100" } });
   expect(reply.status()).toBe(303);
-  expect(reply.headers().location).toBe("http://localhost:4010/logout");
+  const target = new URL(reply.headers().location!);
+  expect(target.origin + target.pathname).toBe("http://localhost:4010/logout");
+  // The ID token as proof, so the provider signs out without asking (D102).
+  expect(target.searchParams.get("client_id")).toBe("test-client");
+  expect(target.searchParams.get("post_logout_redirect_uri")).toBe("http://localhost:3100/");
+  const atProvider = await page.request.get(target.href, { maxRedirects: 0 });
+  expect(atProvider.status()).toBe(302);
+  expect(atProvider.headers().location).toBe("http://localhost:3100/");
   expect((await context.cookies()).some((c) => c.name === "__Host-bivouac-session")).toBe(false);
   expect((await page.request.get("/api/me")).status()).toBe(401);
+});
+
+test("a user with many groups still signs in, and signs out by confirming at the provider", async ({ page, context }) => {
+  const groups = Array.from({ length: 60 }, (_, i) => `a-rather-long-group-name-${i}`).join(",");
+  await page.request.get(`http://localhost:4010/test/next-user?sub=user-many&name=Many&groups=${groups}`);
+  try {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Promos à venir" })).toBeVisible();
+    expect(await (await page.request.get("/api/me")).json()).toMatchObject({ name: "Many" });
+    const cookie = (await context.cookies()).find((c) => c.name === "__Host-bivouac-session");
+    expect(cookie!.name.length + cookie!.value.length).toBeLessThan(4096);
+    const reply = await page.request.post("/auth/logout", { maxRedirects: 0, headers: { origin: "http://localhost:3100" } });
+    const target = new URL(reply.headers().location!);
+    expect(target.searchParams.has("id_token_hint")).toBe(false);
+    expect((await page.request.get("/api/me")).status()).toBe(401);
+  } finally {
+    await page.request.get("http://localhost:4010/test/next-user");
+  }
 });
 
 test("a return address on another site is ignored", async ({ page }) => {

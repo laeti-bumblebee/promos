@@ -8,7 +8,7 @@ export const storageDir = ".data/e2e-storage";
 // Needs a built app (npm run build) and a Postgres in DATABASE_URL.
 export default defineConfig({
   testDir: "test/e2e",
-  // The fake identity provider holds one "next user" for everyone: one test at a time.
+  // One at a time: some tests change who the fake identity provider signs in.
   workers: 1,
   use: { baseURL: `http://localhost:${appPort}` },
   webServer: [
@@ -23,6 +23,9 @@ export default defineConfig({
         OIDC_CLIENT_ID: "test-client",
         OIDC_CLIENT_SECRET: "test-secret-test-secret-test-secret",
         STORAGE_DIR: storageDir,
+        MCP_RESOURCE: `http://localhost:${appPort}/mcp`,
+        // Lets the file route's tests download; a real app writes its own mayRead.
+        TEMPLATE_TEST_FILES_OPEN: "1",
       },
     },
   ],

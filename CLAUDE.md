@@ -1,3 +1,21 @@
+# Promos
+
+Upcoming supermarket promotions for the stores each person ticks, with categories they can hide. Interface in French.
+
+- `shared/catalog.ts`: the stores on offer, the chains the app can fetch (`SUPPORTED_CHAINS`), the categories.
+- `server/sources/`: one file per chain. Each turns the chain's public catalogue pages into catalogues, page images and, when the chain gives them as data, promotions. Parsers are tested against real extracts in `test/fixtures/`.
+- `server/sources/gemini.ts`: page images are read by Gemini **on the free tier only** (a Google AI Studio key from a project without billing). The owner does not want to pay for AI: never switch to a paid model or a paid API. When the free quota is reached the job stops and carries on at the next run.
+- `server/services/refresh.ts`: the job, run at 4:00 and 16:00 UTC (`nitro.scheduledTasks`) and from the "Mettre à jour maintenant" button. Each run is logged in `fetch_runs` and shown in the settings.
+- Environment: `GEMINI_API_KEY` (an app secret, in `secrets/apps/promos.sops.yaml` of the platform repo, put there by the admin or the owner, never in the code or the manifest; without it nothing is read from page images), optional `GEMINI_MODEL` (default: newest `flash-lite` model), `GEMINI_PAGES_PER_REQUEST` (4), `GEMINI_MAX_REQUESTS` (15 per run).
+- Catalogues are deleted six months after they end.
+- Groups: `famille` only, no admin role. Settings (stores, hidden categories, "seen" time) belong to each person (`sub`); catalogues and promotions are shared by everyone.
+- No user files: page images stay on the chains' servers (URLs in the database). `mayRead` in `server/api/files/` refuses everything, so no volume in the manifest.
+- MCP: no.
+- Icon: `public/icon.svg` (a white % on green), PNGs from `npm run icons`. The theme choice is in Réglages.
+
+**Next step (2026-11-22):** PR #1 (step 1: timeline, settings, Lidl and Auchan) brought up to the app template of `chamboug/bivouac@faef855`. Then: the author tries it locally, security review (skill step 6), merge, first image, and the message to the platform's admin (manifest + Gemini key as app secret). Later steps: Leclerc, then Super U and Intermarché (manual catalogue upload meanwhile).
+
+
 # App on Bivouac
 
 A Nuxt app hosted on a Bivouac platform. The platform runs this image and provides its database, sign-in and backups.
@@ -18,6 +36,14 @@ A Nuxt app hosted on a Bivouac platform. The platform runs this image and provid
 - Who can enter is decided by the manifest's `groups`. Roles inside the app are mapped from `user.groups`.
 - Identify users by `sub`, never by email.
 
+## MCP for Claude (optional)
+
+- With `mcp: true` in the app's manifest, the platform sets `MCP_RESOURCE` and Claude can connect to `/mcp`, signing in through the identity provider (D85). Without it, `/mcp` answers 404.
+- The shared code checks the access token before the app sees the request: a route at `server/routes/mcp.ts` finds the person in `event.context.user`, and `event.context.mcp` is true. Refuse the request when it is not (the cookie never opens `/mcp`). The session cookie's origin check does not apply there: tokens are never sent by browsers on their own.
+- Use `@modelcontextprotocol/sdk`, stateless (`sessionIdGenerator: undefined`, JSON answers), one small server per request. Every tool acts as that person, with the same rules as the pages: name the person's `sub` in every query. Mark tools that change or delete things (`destructiveHint`), and tell Claude in the server's instructions to ask before deleting.
+- Read the body with a size limit before handing it to the transport.
+- Tests: the fake identity provider hands out tokens at `/test/access-token?aud=<MCP_RESOURCE>&client_id=<OIDC_CLIENT_ID>-mcp` (see `test/e2e/mcp.spec.ts`).
+
 ## User files
 
 - Never use `fs` directly: only `useStorageFiles()` from `server/utils/storage.ts`.
@@ -27,16 +53,36 @@ A Nuxt app hosted on a Bivouac platform. The platform runs this image and provid
 - A route receiving a part refuses the request **before** reading its body when `content-length` is missing or above `MAX_PART_SIZE` (answer 411 or 413): otherwise a client could send gigabytes into memory.
 - A failed `completeUpload` is not retried: start a new upload.
 - Call `cleanupUploads(24 * 60 * 60 * 1000)` now and then (when an upload starts, for example), and limit how much each user may store: a full disk stops the database of every app.
-- Files are served through an app route (`server/api/files/`). If files are not meant for every signed-in user, check access there.
+- Files are served through an app route (`server/api/files/`), which refuses every file until the app writes `mayRead` there: decide from the app's own records (who uploaded it, who it is shared with), never from the request. Return true only for files meant for every signed-in user.
 - The directory must be declared as a volume in the manifest: `volumes: { uploads: /app/uploads }`. Anything written elsewhere is lost at the next deployment and is not backed up.
 
 ## Interface
 
 Nuxt UI: use the `nuxt-ui` MCP server (`.mcp.json`), or `https://ui.nuxt.com/llms.txt`, rather than memory.
 
+- **Every app lets the person choose its theme**: automatic (follows the device), light or dark. The template's home page has `UColorModeSelect` in its header; keep it there or move it to a settings page reachable from every screen, never remove it. The choice is kept on the device. `app/app.vue` sets the browser's `theme-color` to the page's background for the chosen theme: keep it. Check every screen in both themes.
+- Write the app in its people's language: `htmlAttrs.lang` in `nuxt.config.ts`, `lang` in the web manifest, and Nuxt UI's locale on `UApp` (`<UApp :locale="fr">` with `import { fr } from "@nuxt/ui/locale"`), which also translates the theme choice.
+
+## Phone and icon
+
+The app can be added to a phone's home screen and then opens like an app (`public/manifest.webmanifest`, `display: standalone`).
+
+- **Its own name and icon, from the first version.** Replace "App" in `nuxt.config.ts` (`title`) and in the web manifest (`name`, `short_name` of 12 characters at most, `theme_color` and `background_color`). Draw `public/icon.svg` for this app: a full square with its own background (no rounded corners, no transparency: phones cut the shape themselves), the drawing inside the central circle 80% wide, simple enough to read at 32 pixels. Then `npm run icons` draws the PNGs (favicon, iPhone, Android) and commit them all. Leaving the template's tent makes every app look the same on the home screen.
+- **Opened from the home screen, there is no browser bar**: no address, no back or reload button, no tabs. So every screen other than the home one has its own way back (a back button in its header, or a tab bar); no screen is a dead end, error pages included (a link home); nothing relies on reloading to show fresh data; links to other sites open in a new tab (`target="_blank"`), otherwise they take the app's place.
+- A bar fixed to the bottom of the screen sits under the iPhone's home bar: add `viewport-fit=cover` to the viewport and pad the bar with `env(safe-area-inset-bottom)`, then check on a real phone.
+- iOS takes the home-screen icon from `apple-touch-icon`, not from the manifest; Android from the manifest. To try the installed version: on the Mac, Chrome's "Install" in the address bar on `http://localhost:3000` opens it in its own window, without the browser bar.
+- `public/` is readable by anyone, signed in or not: the icon and manifest hold nothing private.
+
 ## Deployment
 
-Pushing to `main` runs the tests, builds the image and opens a PR on the instance repo changing the image in the manifest. Nothing is built on the server.
+Pushing to `main` runs the tests, builds the image and, when the repo holds the deployment token, opens a PR on the instance repo changing the image in the manifest; that PR usually merges by itself, so a push puts the version online with no one else looking. Without the token, the platform's admin changes the image by hand. Nothing is built on the server.
+
+## How a change is made
+
+1. Run `dev:local` and let the person who asked try the change in their own browser at `http://localhost:3000`; change, let them try again, until they say it is right. Your own checks (light, dark, phone width, each role) come before their try, never instead of it.
+2. Then `npm test`, `npm run build`, `npm run test:e2e`, and commit.
+3. Before a push that touches who sees or changes what, files or uploads, fetching addresses users type, or the database's structure, a fresh agent, one that did not write the change, reviews it: no one reaches another person's data (pages, API, files, MCP); the files route decides from the app's records; nothing changes on GET; no secret or personal data in the code or the bundles; no fetch reaches private addresses; migrations only add. Check its findings yourself, fix what matters, and tell the person what is left.
+4. Push only once the person has agreed.
 
 ## Working locally
 
@@ -50,15 +96,6 @@ Check changes here, never on the real server. `dev:local` needs Docker: it start
 
 Do not run `npm run build` while `dev:local` runs: it downloads the shared layers again and breaks the dev server. Stop it first, or restart it afterwards. Another app's `dev:local` at the same time needs other ports (`DEV_APP_PORT`, `DEV_PG_PORT`, `DEV_ISSUER_PORT`).
 
-`npm run test:e2e` needs `npm run build` first and a Postgres in `DATABASE_URL`.
+`npm run test:e2e` needs `npm run build` first and a Postgres in `DATABASE_URL`. With the dev Postgres, use a database of its own so the tests do not mix with your trial data: `docker exec <folder>-dev-pg createdb -U postgres e2e 2>/dev/null || true`, then `DATABASE_URL=postgres://postgres:dev@localhost:55433/e2e npm run test:e2e`.
 
-## This app: Promos
-
-Upcoming supermarket promotions for the stores each person ticks, with categories they can hide. Interface in French.
-
-- `shared/catalog.ts`: the stores on offer, the chains the app can fetch (`SUPPORTED_CHAINS`), the categories.
-- `server/sources/`: one file per chain. Each turns the chain's public catalogue pages into catalogues, page images and, when the chain gives them as data, promotions. Parsers are tested against real extracts in `test/fixtures/`.
-- `server/sources/gemini.ts`: page images are read by Gemini **on the free tier only** (a Google AI Studio key from a project without billing). The owner does not want to pay for AI: never switch to a paid model or a paid API. When the free quota is reached the job stops and carries on at the next run.
-- `server/services/refresh.ts`: the job, run at 4:00 and 16:00 UTC (`nitro.scheduledTasks`) and from the "Mettre à jour maintenant" button. Each run is logged in `fetch_runs` and shown in the settings.
-- Environment: `GEMINI_API_KEY` (secret; without it nothing is read from page images), optional `GEMINI_MODEL` (default: newest `flash-lite` model), `GEMINI_PAGES_PER_REQUEST` (4), `GEMINI_MAX_REQUESTS` (15 per run).
-- Catalogues are deleted six months after they end.
+After restarting `dev:local` with other `DEV_GROUPS`, sign out or use a private window: the old session may keep the old groups.

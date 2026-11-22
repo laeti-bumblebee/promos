@@ -85,6 +85,14 @@ const when = (iso: string) =>
     </div>
 
     <section class="space-y-3">
+      <h2 class="text-lg font-semibold">Affichage</h2>
+      <!-- Every app keeps this choice (automatic, light, dark): CLAUDE.md, "Interface". -->
+      <UFormField label="Thème">
+        <UColorModeSelect class="w-48" aria-label="Thème" />
+      </UFormField>
+    </section>
+
+    <section class="space-y-3">
       <h2 class="text-lg font-semibold">État des sources</h2>
       <p v-if="!status?.length" class="text-sm text-muted">Aucune récupération pour l'instant.</p>
       <ul class="space-y-2 text-sm">

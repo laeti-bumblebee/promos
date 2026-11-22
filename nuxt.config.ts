@@ -4,7 +4,7 @@ import { join } from "node:path";
 // The platform's shared code, at one exact commit (Renovate proposes new ones):
 // - platform: database, migrations at startup, health endpoint;
 // - oidc: sign-in through the platform's identity provider.
-const layersCommit = "679900f7c5e6c0df99c8eb64ab7a5b7d31c68f67"; // app-layers-v1.0.0
+const layersCommit = "353d1ea4b26c68a51930b82cea99915ab6470c89"; // app-layers-v1.3.0
 const shared = [
   `github:chamboug/bivouac/app-layers/platform#${layersCommit}`,
   `github:chamboug/bivouac/app-layers/oidc#${layersCommit}`,
@@ -47,12 +47,12 @@ export default defineNuxtConfig({
         { name: "mobile-web-app-capable", content: "yes" },
         { name: "apple-mobile-web-app-status-bar-style", content: "default" },
         { name: "apple-mobile-web-app-title", content: "Promos" },
-        { name: "theme-color", content: "#16a34a" },
       ],
+      // Installable on a phone's home screen (CLAUDE.md, "Phone and icon").
       link: [
         { rel: "manifest", href: "/manifest.webmanifest" },
-        { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
-        { rel: "icon", type: "image/png", href: "/icon-192.png" },
+        { rel: "icon", type: "image/png", href: "/favicon.png" },
+        { rel: "apple-touch-icon", href: "/icon-180.png" },
       ],
     },
   },
